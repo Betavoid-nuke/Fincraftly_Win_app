@@ -73,27 +73,29 @@ function Run($exe, $arguments, $seconds) {
 function Check($name, $ok, $detail) { if (-not $ok) { $script:failed++ }; Write-Host ("{0}  {1}  [{2}]" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name, $detail) }
 function Spawns {   @(Get-Content respawns.txt | Where-Object { $_ }).Count }
 
-$count = powershell -NoProfile -Command '$one = Get-CimInstance Win32_Process -Filter "ProcessId=4"; "[" + $one.Count + "] " + ($one.Count -gt 0)'
-Write-Host "INFO  Windows PowerShell, .Count of ONE process: $count"
+$one = Get-CimInstance Win32_Process -Filter 'ProcessId=4'
+Write-Host "INFO  Windows PowerShell, .Count of ONE process: [$($one.Count)]"
 
 Reset; Write-Host "INFO  old FinCodes $(Ver), new $want"
-Start-Respawner; Write-Host "INFO  running before: $((Procs).Count), started $(Spawns)x, debug.log there $(Test-Path "$dir\debug.log"), locked $(Locked)"
+Start-Respawner; Write-Host "INFO  running before: $(@(Procs).Count), started $(Spawns)x, debug.log there $(Test-Path "$dir\debug.log"), locked $(Locked)"
 $r = Run $stock '/S' 150
 Check 'REPRODUCED: published 1.4.9 gets stuck when VS Code restarts FinCodes' ((Ver) -ne $want) "$r, FinCodes still $(Ver)"
 
 # The second try on the PC: one FinCodes left from VS Code, nothing restarting it any more.
-Reset; Start-Respawner; Stop-Respawner; $b = (Procs).Count
+Reset; Start-Respawner; Stop-Respawner; $b = @(Procs).Count
 $r = Run $stock '/S' 150
 Check 'REPRODUCED: 1.4.9 stuck on the second try, one FinCodes left' ((Ver) -ne $want) "$b running before, $r, FinCodes $(Ver)"
 $r = Run $fixed '/S' 150
 Check 'the fixed installer straight after that failure' ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver)"
 
-Reset; Start-Respawner
-$r = Run $fixed '/S' 150; $n = Spawns
-Check 'update while FinCodes keeps coming back (silent)' ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver), restart attempts $n"
-for ($i = 0; $i -lt 30 -and -not (Daemon); $i++) { Start-Sleep 1 }; Check 'new FinCodes starts again afterwards' (Daemon) "$((Procs).Count) running"
+foreach ($round in 1..4) {
+  Reset; Start-Respawner
+  $r = Run $fixed '/S' 150; $n = Spawns
+  Check "update while FinCodes keeps coming back (silent), round $round" ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver), restart attempts $n"
+}
+for ($i = 0; $i -lt 30 -and -not (Daemon); $i++) { Start-Sleep 1 }; Check 'new FinCodes starts again afterwards' (Daemon) "$(@(Procs).Count) running"
 
-Reset; Start-Process "$dir\RacLink.exe"; Start-Sleep 20; $b = (Procs).Count
+Reset; Start-Process "$dir\RacLink.exe"; Start-Sleep 20; $b = @(Procs).Count
 $r = Run $fixed '/S' 150
 Check 'update while the app window is open (silent)' ($b -gt 0 -and $r -like 'exit 0*' -and (Ver) -eq $want) "$b processes before, $r, FinCodes $(Ver)"
 

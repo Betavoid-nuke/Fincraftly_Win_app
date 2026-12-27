@@ -113,7 +113,6 @@ Var fcLock
 
 !macro FC_UNLOCK
   ${if} $fcLock != ""
-  ${andIf} $fcLock != -1
     System::Call 'kernel32::CloseHandle(p $fcLock)'
   ${endIf}
   StrCpy $fcLock ""
@@ -141,15 +140,43 @@ Var fcLock
 
   fcCloseApp:
   ; Read access, shared for deletion only: a program cannot be started while this
-  ; is open. Skipped when the temporary folder is on another drive, because the
-  ; old uninstaller then has to COPY the file there, which this would refuse.
+  ; is open. Windows refuses it for a moment while RacLink.exe is being started or
+  ; read, so it is tried again after every round of closing. Skipped when the
+  ; temporary folder is on another drive, because the old uninstaller then has to
+  ; COPY the file there, which this would refuse.
   StrCpy $fcLock ""
-  StrCpy $1 $INSTDIR 2
-  StrCpy $2 $PLUGINSDIR 2
-  ${if} $1 == $2
-    StrCpy $1 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-    System::Call 'kernel32::CreateFileW(w r1, i 0x80000000, i 4, p 0, i 3, i 0, p 0) p .s'
-    Pop $fcLock
+  StrCpy $R1 0
+  StrCpy $3 $INSTDIR 2
+  StrCpy $4 $PLUGINSDIR 2
+
+  fcCloseRound:
+  IntOp $R1 $R1 + 1
+  !insertmacro FC_SETENV "RACLINK_LIMIT" "20000"
+  ${if} $3 == $4
+    ${if} $fcLock == ""
+      StrCpy $1 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      ${For} $2 1 10
+        System::Call 'kernel32::CreateFileW(w r1, i 0x80000000, i 4, p 0, i 3, i 0, p 0) p .s'
+        Pop $fcLock
+        ${if} $fcLock != -1
+          ${ExitFor}
+        ${endIf}
+        StrCpy $fcLock ""
+        Sleep 50
+      ${Next}
+    ${endIf}
+    ${if} $fcLock == ""
+    ${andIf} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    ${andIf} $R1 < 15
+      ; Not held yet: close what runs, without waiting long, and try to hold it again.
+      !insertmacro FC_SETENV "RACLINK_LIMIT" "1"
+      !insertmacro FC_RUN_CLOSE "close"
+      ${if} $0 == 0
+      ${orIf} $0 == 1
+        !insertmacro FC_SETENV "RACLINK_GRACE" "0"
+        Goto fcCloseRound
+      ${endIf}
+    ${endIf}
   ${endIf}
 
   !insertmacro FC_RUN_CLOSE "close"

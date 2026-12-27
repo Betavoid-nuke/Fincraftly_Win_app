@@ -8,7 +8,8 @@
 #
 # In (environment): RACLINK_DIR install folder, RACLINK_EXE program file name,
 #   RACLINK_SELF the (un)installer's own process id, RACLINK_MODE check | close,
-#   RACLINK_GRACE ms to let the app leave by itself first (auto-update).
+#   RACLINK_GRACE ms to let the app leave by itself first (auto-update),
+#   RACLINK_LIMIT ms to keep trying (1 = close once and return).
 # Exit code: 0 nothing runs, 1 something still runs, 3 processes cannot be read.
 # Keep this file plain ASCII: Windows PowerShell 5.1 reads it without a BOM.
 # =============================================================================
@@ -45,6 +46,6 @@ do {
     $clean = 0
     foreach ($process in $running) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
   }
-  Start-Sleep -Milliseconds 400
-} while ($clock.ElapsedMilliseconds -lt 25000)
+  if ([int]$env:RACLINK_LIMIT -gt 1) { Start-Sleep -Milliseconds 400 }
+} while ($clock.ElapsedMilliseconds -lt [int]$env:RACLINK_LIMIT)
 exit 1
