@@ -48,7 +48,7 @@
 InstallColors ${FC_TEXT} ${FC_BG}
 
 ; Uninstaller copy (the uninstaller keeps MUI's pages, in the dark theme).
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes FinCraftly from this PC. Your workspace and data stay on the platform."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes RacLink from this PC. Your workspace and data stay on the platform."
 
 ; ── Hooks into the electron-builder script ───────────────────────────────────
 !ifdef BUILD_UNINSTALLER
@@ -84,6 +84,108 @@ InstallColors ${FC_TEXT} ${FC_BG}
 ; precedes it consumes any SHOW define set earlier).
 !macro customPageAfterChangeDir
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW fcInstFilesShow
+!macroend
+
+; ── Closing the running app (2026-12-27) ─────────────────────────────────────
+; Replaces electron-builder's own check, which got updates stuck for good on
+; "RacLink cannot be closed": FinCodes runs in the background from this same
+; folder, and the FinCodes editor extension starts it AGAIN within seconds of it
+; being closed. The stock check missed that one process, the old version could
+; not be removed, and Retry never closed anything. Here:
+;   1. RacLink.exe is held open so that Windows refuses to START it (moving or
+;      deleting it stays allowed) until the old version is gone;
+;   2. everything running from the folder is closed, and checked twice
+;      (build/close-raclink.ps1; taskkill where PowerShell is not usable);
+;   3. Retry really tries again.
+Var fcLock
+
+!macro FC_SETENV NAME VALUE
+  StrCpy $1 "${VALUE}"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "${NAME}", w r1)'
+!macroend
+
+; $0 = 0 nothing runs, 1 something runs, anything else = PowerShell not usable.
+!macro FC_RUN_CLOSE MODE
+  !insertmacro FC_SETENV "RACLINK_MODE" "${MODE}"
+  nsExec::Exec /TIMEOUT=60000 `"$PowerShellPath" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:RACLINK_SCRIPT)))"`
+  Pop $0
+!macroend
+
+!macro FC_UNLOCK
+  ${if} $fcLock != ""
+  ${andIf} $fcLock != -1
+    System::Call 'kernel32::CloseHandle(p $fcLock)'
+  ${endIf}
+  StrCpy $fcLock ""
+!macroend
+
+!macro customCheckAppRunning
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\close-raclink.ps1" "${BUILD_RESOURCES_DIR}\close-raclink.ps1"
+  System::Call 'kernel32::GetCurrentProcessId() i .r2'
+  !insertmacro FC_SETENV "RACLINK_SCRIPT" "$PLUGINSDIR\close-raclink.ps1"
+  !insertmacro FC_SETENV "RACLINK_DIR" "$INSTDIR"
+  !insertmacro FC_SETENV "RACLINK_EXE" "${APP_EXECUTABLE_FILENAME}"
+  !insertmacro FC_SETENV "RACLINK_SELF" "$2"
+  !insertmacro FC_SETENV "RACLINK_GRACE" "0"
+
+  ${if} ${isUpdated}
+    !insertmacro FC_SETENV "RACLINK_GRACE" "3000"
+  ${else}
+    !insertmacro FC_RUN_CLOSE "check"
+    ${if} $0 == 1
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK fcCloseApp
+      Quit
+    ${endIf}
+  ${endIf}
+
+  fcCloseApp:
+  ; Read access, shared for deletion only: a program cannot be started while this
+  ; is open. Skipped when the temporary folder is on another drive, because the
+  ; old uninstaller then has to COPY the file there, which this would refuse.
+  StrCpy $fcLock ""
+  StrCpy $1 $INSTDIR 2
+  StrCpy $2 $PLUGINSDIR 2
+  ${if} $1 == $2
+    StrCpy $1 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    System::Call 'kernel32::CreateFileW(w r1, i 0x80000000, i 4, p 0, i 3, i 0, p 0) p .s'
+    Pop $fcLock
+  ${endIf}
+
+  !insertmacro FC_RUN_CLOSE "close"
+  ${if} $0 != 0
+  ${andIf} $0 != 1
+    ; No PowerShell on this PC, or it is blocked: Windows' own taskkill, by name.
+    nsExec::Exec /TIMEOUT=20000 `"$SYSDIR\taskkill.exe" /F /IM "${APP_EXECUTABLE_FILENAME}"`
+    Pop $0
+    Sleep 1500
+    nsExec::Exec /TIMEOUT=20000 `"$SYSDIR\taskkill.exe" /F /IM "${APP_EXECUTABLE_FILENAME}"`
+    Pop $0
+    Sleep 700
+    StrCpy $0 0
+  ${endIf}
+  ${if} $0 != 0
+    !insertmacro FC_UNLOCK
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Setup could not close RacLink. It may be running as administrator.$\r$\n$\r$\nQuit RacLink from its icon next to the clock (or restart the PC), then click Retry." /SD IDCANCEL IDRETRY fcCloseApp
+    SetErrorLevel 2
+    Quit
+  ${endIf}
+!macroend
+
+; Runs right after the old version was removed, before the new files are copied:
+; let go of the old RacLink.exe, then the same handling as electron-builder's.
+!macro customUnInstallCheck
+  ${if} ${Errors}
+    !insertmacro FC_UNLOCK
+    ClearErrors
+    Return
+  ${endIf}
+  !insertmacro FC_UNLOCK
+  ${if} $R0 != 0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${endIf}
 !macroend
 
 ; The Installing page only moves on by itself when MUI knows a finish page

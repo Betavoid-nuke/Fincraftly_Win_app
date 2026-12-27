@@ -1,0 +1,36 @@
+# Installs, updates and removes RacLink on a real Windows machine while something keeps restarting FinCodes.
+name: Installer test
+on:
+  push:
+    branches: ['ci/**']
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Fetch the published installers
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download 1.4.0 -p "*.exe" -D old
+          gh release download 1.4.9 -p "*.exe" -D stock
+          7z x stock\RacLink-Setup-1.4.9.exe -ostock\x | Out-Null
+          $z = Get-ChildItem stock\x -Recurse -Filter app-64.7z | Select-Object -First 1
+          7z x $z.FullName -ounpacked | Out-Null
+          Get-ChildItem unpacked
+      - name: Build the fixed installer around the same app files
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm pkg set version=1.4.10
+          npx electron-builder --win nsis --x64 --prepackaged unpacked --publish never
+          Get-ChildItem release -Recurse -Filter *.exe | Select-Object FullName, Length
+      - name: Run the scenarios
+        shell: pwsh
+        run: ./tests/installer-test.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots, if-no-files-found: ignore }
