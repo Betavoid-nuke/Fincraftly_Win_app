@@ -29,7 +29,9 @@ jobs:
           npx electron-builder --win nsis --x64 --prepackaged unpacked --publish never
           Get-ChildItem release -Recurse -Filter *.exe | Select-Object FullName, Length
       - name: Run the scenarios
-        shell: pwsh
+        # Windows PowerShell on purpose: PowerShell 7 hands its module path down to the installer, whose
+        # own PowerShell check then fails and takes a path no ordinary PC takes.
+        shell: powershell
         run: ./tests/installer-test.ps1
       - uses: actions/upload-artifact@v4
         if: always()
