@@ -39,17 +39,18 @@ function Start-Respawner {
   # What the FinCodes editor extension does, only more impatient: no FinCodes -> start it.
   # Started from VS Code, FinCodes inherits VS Code's crash-reporter pipe name; it cannot open that
   # pipe, says so in debug.log INSIDE the install folder, and keeps the file locked while it runs.
+  $log = $script:log = "C:\Users\Public\respawns-$([guid]::NewGuid()).txt"
   $code = @"
 `$env:CHROME_CRASHPAD_PIPE_NAME = '\\.\pipe\crashpad_1234_ABCDEFGHIJKLMNOP'
 while (`$true) {
   if (-not (Get-CimInstance Win32_Process | Where-Object { `$_.Name -eq 'RacLink.exe' -and `$_.CommandLine -match 'daemon' })) {
-    Add-Content '$PWD\respawns.txt' (Get-Date -Format o)
+    [IO.File]::AppendAllText('$log', (Get-Date -Format o) + [Environment]::NewLine)
     Start-Process cmd.exe -ArgumentList '/d','/c','"$dir\resources\fincodes\bin\fincodes.cmd"','daemon','start' -WindowStyle Hidden
   }
   Start-Sleep -Milliseconds 700
 }
 "@
-  Set-Content respawn.ps1 $code; Set-Content respawns.txt ''
+  Set-Content respawn.ps1 $code
   # As a normal user: FinCodes refuses to run as administrator, which this test machine is.
   $shell = (Get-Command pwsh).Source
   Set-Content respawn.cmd "@`"$shell`" -NoProfile -File `"$PWD\respawn.ps1`""
@@ -71,7 +72,7 @@ function Run($exe, $arguments, $seconds) {
   "exit $($p.ExitCode) in $([int]$t.Elapsed.TotalSeconds)s"
 }
 function Check($name, $ok, $detail) { if (-not $ok) { $script:failed++ }; Write-Host ("{0}  {1}  [{2}]" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name, $detail) }
-function Spawns {   @(Get-Content respawns.txt | Where-Object { $_ }).Count }
+function Spawns {   @(Get-Content $script:log -ErrorAction SilentlyContinue | Where-Object { $_ }).Count }
 
 $one = Get-CimInstance Win32_Process -Filter 'ProcessId=4'
 Write-Host "INFO  Windows PowerShell, .Count of ONE process: [$($one.Count)]"
@@ -90,7 +91,7 @@ Check 'the fixed installer straight after that failure' ($r -like 'exit 0*' -and
 
 foreach ($round in 1..4) {
   Reset; Start-Respawner
-  $r = Run $fixed '/S' 150; $n = Spawns
+  $m = Spawns; $r = Run $fixed '/S' 150; $n = (Spawns) - $m
   Check "update while FinCodes keeps coming back (silent), round $round" ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver), restart attempts $n"
 }
 for ($i = 0; $i -lt 30 -and -not (Daemon); $i++) { Start-Sleep 1 }; Check 'new FinCodes starts again afterwards' (Daemon) "$(@(Procs).Count) running"
