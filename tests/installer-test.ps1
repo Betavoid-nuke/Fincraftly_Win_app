@@ -34,7 +34,10 @@ function Ver { try { (Get-Content "$dir\resources\fincodes\VERSION").Trim() } ca
 function Stop-Respawner { if ($script:respawner) { Stop-Process -Id $script:respawner.Id -Force -ErrorAction SilentlyContinue; $script:respawner = $null } }
 function Start-Respawner {
   # What the FinCodes editor extension does, only more impatient: no FinCodes -> start it.
+  # Started from VS Code, FinCodes inherits VS Code's crash-reporter pipe name; it cannot open that
+  # pipe, says so in debug.log INSIDE the install folder, and keeps the file locked while it runs.
   $code = @"
+`$env:CHROME_CRASHPAD_PIPE_NAME = '\\.\pipe\crashpad_1234_ABCDEFGHIJKLMNOP'
 while (`$true) {
   if (-not (Get-CimInstance Win32_Process | Where-Object { `$_.Name -eq 'RacLink.exe' -and `$_.CommandLine -match 'daemon' })) {
     Add-Content '$PWD\respawns.txt' (Get-Date -Format o)
@@ -67,7 +70,15 @@ Write-Host "INFO  Windows PowerShell, .Count of ONE process: $count"
 Reset; Write-Host "INFO  old FinCodes $(Ver), new $want"
 Start-Respawner; Start-Sleep 12; Write-Host "INFO  running before: $((Procs).Count), started $(Spawns)x"
 $r = Run $stock '/S' 150
-Write-Host "REPRO published 1.4.9 over a FinCodes that comes back: $r, FinCodes now $(Ver)"
+Write-Host "INFO  debug.log in the folder: $(Test-Path "$dir\debug.log")"
+Check 'REPRODUCED: published 1.4.9 gets stuck when VS Code restarts FinCodes' ((Ver) -ne $want) "$r, FinCodes still $(Ver)"
+
+# The second try on the PC: one FinCodes left from VS Code, nothing restarting it any more.
+Reset; Start-Respawner; Start-Sleep 10; Stop-Respawner; $b = (Procs).Count
+$r = Run $stock '/S' 150
+Check 'REPRODUCED: 1.4.9 stuck on the second try, one FinCodes left' ((Ver) -ne $want) "$b running before, $r, FinCodes $(Ver)"
+$r = Run $fixed '/S' 150
+Check 'the fixed installer straight after that failure' ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver)"
 
 Reset; Start-Respawner; Start-Sleep 12
 $r = Run $fixed '/S' 150; $n = Spawns
@@ -112,4 +123,8 @@ Check 'update where PowerShell is blocked' ($r -like 'exit 0*' -and (Ver) -eq $w
 Start-Sleep 8; Start-Process "$dir\Uninstall RacLink.exe" '/S' -Wait; Start-Sleep 15; Stop-Respawner
 Check 'uninstall while FinCodes keeps coming back' (-not (Test-Path "$dir\RacLink.exe")) "folder left: $(Test-Path $dir)"
 
+foreach ($n in 'gui-welcome', 'gui-asked', 'gui-done') {
+  $f = "$PWD\shots\$n.png"; if (Test-Path $f) {
+    $i = [Drawing.Image]::FromFile($f); $m = New-Object IO.MemoryStream; $i.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+    Write-Host "SHOT $n $([Convert]::ToBase64String($m.ToArray()))" } }
 if ($script:failed) { Write-Host "$script:failed FAILED"; exit 1 }; Write-Host 'ALL PASSED'
