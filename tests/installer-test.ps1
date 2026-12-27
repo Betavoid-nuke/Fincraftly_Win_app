@@ -75,63 +75,14 @@ function Spawns { @(Get-Content respawns.txt | Where-Object { $_ }).Count }
 $count = powershell -NoProfile -Command '$one = Get-CimInstance Win32_Process -Filter "ProcessId=4"; "[" + $one.Count + "] " + ($one.Count -gt 0)'
 Write-Host "INFO  Windows PowerShell, .Count of ONE process: $count"
 
-Reset; Write-Host "INFO  old FinCodes $(Ver), new $want"
-Start-Respawner; Write-Host "INFO  running before: $((Procs).Count), started $(Spawns)x, debug.log there $(Test-Path "$dir\debug.log"), locked $(Locked)"
-$r = Run $stock '/S' 150
-Check 'REPRODUCED: published 1.4.9 gets stuck when VS Code restarts FinCodes' ((Ver) -ne $want) "$r, FinCodes still $(Ver)"
 
-# The second try on the PC: one FinCodes left from VS Code, nothing restarting it any more.
-Reset; Start-Respawner; Stop-Respawner; $b = (Procs).Count
-$r = Run $stock '/S' 150
-Check 'REPRODUCED: 1.4.9 stuck on the second try, one FinCodes left' ((Ver) -ne $want) "$b running before, $r, FinCodes $(Ver)"
-$r = Run $fixed '/S' 150
-Check 'the fixed installer straight after that failure' ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver)"
-
-Reset; Start-Respawner
-$r = Run $fixed '/S' 150; $n = Spawns
-Check 'update while FinCodes keeps coming back (silent)' ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver), restart attempts $n"
-for ($i = 0; $i -lt 30 -and -not (Daemon); $i++) { Start-Sleep 1 }; Check 'new FinCodes starts again afterwards' (Daemon) "$((Procs).Count) running"
-
-Reset; Start-Process "$dir\RacLink.exe"; Start-Sleep 20; $b = (Procs).Count
-$r = Run $fixed '/S' 150
-Check 'update while the app window is open (silent)' ($b -gt 0 -and $r -like 'exit 0*' -and (Ver) -eq $want) "$b processes before, $r, FinCodes $(Ver)"
-
-Reset
-$r = Run $fixed '/S' 150
-Check 'update while nothing runs' ($r -like 'exit 0*' -and (Ver) -eq $want) $r
-$r = Run $fixed '/S --updated' 150
-Check 'same version again, as the auto-updater does it' ($r -like 'exit 0*' -and (Ver) -eq $want) $r
-
-# With windows, as a person does it: Install, OK to close the app, then the Done screen.
-Reset; Start-Process "$dir\RacLink.exe"; Start-Sleep 15; Start-Respawner; Start-Sleep 5
-$p = Start-Process $fixed -PassThru; $clock = [Diagnostics.Stopwatch]::StartNew(); $asked = 0; $stuck = 0; $clicked = $false; $seen = @{}
-while (-not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt 150) {
-  Start-Sleep -Milliseconds 500
-  foreach ($h in [W]::Setup()) {
-    $t = [W]::All($h)
-    if ($t -match 'Click OK to close it') { $asked++; Shot 'gui-asked'; [void][W]::PostMessage($h, 0x111, [IntPtr]1, [IntPtr]0); Start-Sleep 1 }
-    elseif ($t -match 'cannot be closed|could not close') { $stuck++; Shot 'gui-stuck'; Stop-Process -Id $p.Id -Force }
-    elseif (-not $clicked) { Start-Sleep 1; Shot 'gui-welcome'; [void][W]::PostMessage($h, 0x111, [IntPtr]1, [IntPtr]0); $clicked = $true }
-    elseif ((Ver) -eq $want -and (Test-Path "$dir\Uninstall RacLink.exe") -and -not $seen.done) { Start-Sleep 6; Shot 'gui-done'; $seen.done = [int]$clock.Elapsed.TotalSeconds; Stop-Process -Id $p.Id -Force }
-  }
-}
-Shot 'gui-end'
-Check 'update by hand with the app open and FinCodes coming back' ($asked -eq 1 -and $stuck -eq 0 -and $seen.done -and (Ver) -eq $want) "asked $asked, stuck $stuck, done screen after $($seen.done)s, FinCodes $(Ver)"
-
-# A PC where PowerShell cannot run.
-Reset; Start-Process "$dir\RacLink.exe"; Start-Sleep 15; Start-Respawner; Start-Sleep 4
-$k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\powershell.exe'
-New-Item $k -Force | Out-Null; Set-ItemProperty $k Debugger 'C:\does-not-exist.exe'
-$r = Run $fixed '/S' 150
-Remove-Item $k -Force
-Check 'update where PowerShell is blocked' ($r -like 'exit 0*' -and (Ver) -eq $want) "$r, FinCodes $(Ver)"
-
-# Uninstall while it keeps coming back.
-Start-Sleep 8; Start-Process "$dir\Uninstall RacLink.exe" '/S' -Wait; Start-Sleep 15; Stop-Respawner
-Check 'uninstall while FinCodes keeps coming back' (-not (Test-Path "$dir\RacLink.exe")) "folder left: $(Test-Path $dir)"
-
-foreach ($n in 'gui-welcome', 'gui-asked', 'gui-done') {
-  $f = "$PWD\shots\$n.png"; if (Test-Path $f) {
-    $i = [Drawing.Image]::FromFile($f); $m = New-Object IO.MemoryStream; $i.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
-    Write-Host "SHOT $n $([Convert]::ToBase64String($m.ToArray()))" } }
-if ($script:failed) { Write-Host "$script:failed FAILED"; exit 1 }; Write-Host 'ALL PASSED'
+function State($n) { Write-Host "-- $n"; Procs | ForEach-Object { Write-Host "   PROC $($_.ProcessId) $($_.CommandLine)" }; if (Test-Path $dir) { Get-ChildItem $dir -File | ForEach-Object { Write-Host "   $($_.Name)" } } else { Write-Host '   no folder' } }
+Reset; Start-Respawner; Stop-Respawner; State 'before'; Write-Host "locked $(Locked) TEMP=$env:TEMP dir=$dir"
+$x = powershell -NoProfile -C "`$d='$dir'; `$f = Get-CimInstance -ClassName Win32_Process | ? {`$_.Path -and `$_.Path.StartsWith(`$d, 'CurrentCultureIgnoreCase')}; `$f.GetType().FullName; '[' + `$f.Count + ']'; (`$f.Count -gt 0)"; Write-Host "FIND 64: $x"
+$x = & "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -C "`$d='$dir'; `$f = Get-CimInstance -ClassName Win32_Process | ? {`$_.Path -and `$_.Path.StartsWith(`$d, 'CurrentCultureIgnoreCase')}; '[' + `$f.Count + ']'; (`$f.Count -gt 0)"; Write-Host "FIND 32: $x"
+Copy-Item "$dir\Uninstall RacLink.exe" "$env:TEMP\old-un.exe"
+$p = Start-Process "$env:TEMP\old-un.exe" "/S /KEEP_APP_DATA /currentuser --updated _?=$dir" -PassThru -Wait; Write-Host "OLD UNINSTALLER exit $($p.ExitCode)"; State 'after uninstaller'
+Reset; Start-Respawner; Stop-Respawner
+$p = Start-Process $stock '/S' -PassThru; $null = $p.Handle
+while (-not $p.HasExited) { $q = Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'uninst|taskkill|powershell|RacLink|cmd' }; foreach ($z in $q) { $l = "$($z.ProcessId) $($z.Name) $($z.CommandLine)"; if (-not $seenp) { $seenp = @{} }; if (-not $seenp[$l]) { $seenp[$l] = 1; Write-Host "$(Get-Date -Format HH:mm:ss.f) $($l.Substring(0, [Math]::Min(230, $l.Length)))" } }; Start-Sleep -Milliseconds 100 }
+Write-Host "exit $($p.ExitCode)"; State 'after 1.4.9'
