@@ -1,0 +1,12 @@
+name: landing-probe
+on: { push: { branches: [ci/landing-probe] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: mkdir -p /tmp/p && cp probe.mjs /tmp/p && cd /tmp/p && npm init -y >/dev/null && npm i playwright@1 --no-audit --no-fund --silent && npx playwright install chromium >/dev/null 2>&1; node probe.mjs
