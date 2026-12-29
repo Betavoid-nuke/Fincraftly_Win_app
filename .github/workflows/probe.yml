@@ -1,0 +1,19 @@
+# Temporary: checks raclink.si from outside (one light request at a time).
+name: Site probe
+on: { push: { branches: ['ci/site-probe'] } }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - run: |
+          end=$((SECONDS+480)); i=0
+          while [ $SECONDS -lt $end ]; do
+            i=$((i+1))
+            for u in https://raclink.si/download https://raclink.si/api/ai https://raclink.si/sign-in; do
+              curl -s -o /tmp/b -m 30 -w "%{http_code} %{time_starttransfer} $(date -u +%T) $u\n" "$u" | tee -a log
+            done
+            [ $((i % 10)) = 0 ] && curl -s -o /dev/null -m 20 -w "GEN %{http_code} %{time_starttransfer} $(date -u +%T)\n" https://gen.raclink.si/v1/models
+            sleep 3
+          done
+          echo "SUMMARY"; awk '{print $4, $1}' log | sort | uniq -c; for u in download api/ai sign-in; do echo "$u p50/p95/max: $(grep "/$u$" log | awk '{print $2}' | sort -n | awk '{a[NR]=$1} END{print a[int(NR*.5)+1], a[int(NR*.95)], a[NR]}')"; done
